@@ -13,6 +13,7 @@ import '../models/profile.dart';
 import '../models/water_record.dart';
 import '../services/places.dart';
 import '../services/store.dart';
+import '../widgets/water_glasses.dart';
 import 'food_scanner_page.dart';
 import 'places_page.dart';
 
@@ -502,63 +503,16 @@ class _NutritionTabState extends State<NutritionTab> {
   List<Widget> _waterTab() {
     final s     = AppStore.instance;
     final today = DateTime.now();
-    final totalMl = s.waters.totalMlForDay(today);
     final goalMl  = s.waterGoalMl;
     final records = s.waters.forDay(today);
 
     return [
-      _waterSummaryCard(totalMl: totalMl, goalMl: goalMl),
-      const SizedBox(height: 12),
-
-      // Botones rápidos con padding compacto y FittedBox para no desbordar ni separar texto
-      Row(children: [
-        for (final ml in [200, 250, 500]) ...[
-          Expanded(
-            child: OutlinedButton(
-              onPressed: () => _addWater(ml),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 11),
-                side: const BorderSide(color: AppColors.water),
-                foregroundColor: AppColors.water,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text('+$ml ml',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-        Expanded(
-          child: ElevatedButton(
-            onPressed: () => _customWaterDialog(context),
-            style: ElevatedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 11),
-              backgroundColor: AppColors.water,
-              elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            child: const FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text('Otro',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-            ),
-          ),
-        ),
-      ]),
-      const SizedBox(height: 8),
-      Row(children: [
-        const Spacer(),
-        TextButton.icon(
-          onPressed: () => _adjustGoalDialog(context, goalMl),
-          icon: const Icon(Icons.tune_rounded, size: 15),
-          label: const Text('Ajustar meta'),
-          style: TextButton.styleFrom(foregroundColor: AppColors.muted),
-        ),
-      ]),
-      const SizedBox(height: 8),
+      // Agua en vasos: tocar un vaso vacío suma uno; "Quitar" deshace.
+      WaterGlassesCard(
+        onOtherAmount: () => _customWaterDialog(context),
+        onAdjustGoal: () => _adjustGoalDialog(context, goalMl),
+      ),
+      const SizedBox(height: 16),
 
       if (records.isEmpty)
         Text('No hay registros de agua hoy.',
@@ -1407,46 +1361,6 @@ class _NutritionTabState extends State<NutritionTab> {
     );
   }
 
-  Widget _waterSummaryCard({required int totalMl, required int goalMl}) {
-    final pct = (totalMl / goalMl).clamp(0, 1).toDouble();
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.line),
-      ),
-      child: Column(children: [
-        Row(children: [
-          const Icon(Icons.water_drop_rounded, color: AppColors.water),
-          const SizedBox(width: 10),
-          Expanded(child: Text('$totalMl ml de $goalMl ml',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.ink))),
-          if (totalMl >= goalMl)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: AppColors.success.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text('¡Meta alcanzada!',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.success)),
-            ),
-        ]),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(
-            value: pct,
-            minHeight: 9,
-            backgroundColor: AppColors.line,
-            color: AppColors.water,
-          ),
-        ),
-      ]),
-    );
-  }
-
   // ── Tiles de registros ────────────────────────────────────────────────────
 
   Widget _foodRecordTile(FoodRecord r, {bool isEditable = true}) {
@@ -1561,7 +1475,9 @@ class _NutritionTabState extends State<NutritionTab> {
       child: Row(children: [
         const Icon(Icons.water_drop_rounded, size: 16, color: AppColors.water),
         const SizedBox(width: 8),
-        Expanded(child: Text('${r.amountMl} ml · ${fmt.format(r.recordedAt)}',
+        Expanded(child: Text(
+            '${glassesLabel(AppStore.instance.waters.glassesFor(r.amountMl))} · '
+            '${r.amountMl} ml · ${fmt.format(r.recordedAt)}',
             style: TextStyle(fontSize: 13, color: AppColors.ink))),
         IconButton(
           icon: const Icon(Icons.edit_rounded, size: 16),

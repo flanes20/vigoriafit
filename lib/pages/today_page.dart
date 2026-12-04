@@ -7,6 +7,7 @@ import '../models/profile.dart';
 import '../models/week_plan.dart';
 import '../services/store.dart';
 import '../services/week_planner.dart';
+import '../widgets/water_glasses.dart';
 import 'achievements_page.dart';
 import 'settings_page.dart';
 import 'week_plan_page.dart';
@@ -391,64 +392,7 @@ class TodayTab extends StatelessWidget {
     );
   }
 
-  Widget _waterCard(AppStore s) {
-    final today   = DateTime.now();
-    final totalMl = s.waters.totalMlForDay(today);
-    final goalMl  = s.waterGoalMl;
-    final pct     = (totalMl / goalMl).clamp(0, 1).toDouble();
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.water_drop_rounded, color: AppColors.water),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text('$totalMl ml de $goalMl ml',
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.ink)),
-                ),
-                if (totalMl >= goalMl)
-                  const Icon(Icons.check_circle_rounded,
-                      color: AppColors.success, size: 20),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(children: [
-              for (final ml in [200, 250, 500])
-                Expanded(child: Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: OutlinedButton(
-                    onPressed: () => s.waters.add(ml),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: AppColors.water),
-                      foregroundColor: AppColors.water,
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size(0, 34),
-                    ),
-                    child: Text('+$ml', style: const TextStyle(fontSize: 12)),
-                  ),
-                )),
-            ]),
-            const SizedBox(height: 6),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: LinearProgressIndicator(
-                value: pct,
-                minHeight: 9,
-                backgroundColor: AppColors.line,
-                color: AppColors.water,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _waterCard(AppStore s) => const WaterGlassesCard(compact: true);
 
   Widget _menuPreview(Goal goal) {
     final menu = Nutrition.dayMenu(goal);
