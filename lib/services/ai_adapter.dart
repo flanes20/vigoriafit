@@ -100,7 +100,13 @@ abstract class AiAdapter {
     Duration timeout,
   });
 
-  /// Genera una respuesta JSON restringida a [schema] (salida estructurada).
+  bool get isConfigured;
+}
+
+/// Capacidad opcional: generar JSON restringido a un esquema (salida
+/// estructurada). Separada de [AiAdapter] para no obligar a todas sus
+/// implementaciones (p. ej. adaptadores de prueba) a soportarla.
+abstract class JsonAiAdapter {
   /// Devuelve el texto JSON crudo; quien llama debe validarlo.
   Future<String> generateJson(
     String prompt,
@@ -108,8 +114,6 @@ abstract class AiAdapter {
     String? requestId,
     Duration timeout,
   });
-
-  bool get isConfigured;
 }
 
 // ── Esquema de respuesta estructurada para análisis de comida ─────────────────
@@ -145,7 +149,7 @@ final _foodResponseSchema = Schema.object(
 
 // ── Adaptador real (Firebase AI Logic) ───────────────────────────────────────
 
-class GeminiAdapter implements AiAdapter {
+class GeminiAdapter implements AiAdapter, JsonAiAdapter {
   /// Firebase AI Logic siempre está configurado cuando Firebase está inicializado.
   /// No requiere API key en el cliente: la autenticación la gestiona Firebase Auth.
   @override
@@ -204,19 +208,21 @@ class GeminiAdapter implements AiAdapter {
       throw AiException(AiError.noConfig, e.toString());
     } on FirebaseAIException catch (e) {
       final msg = e.toString().toLowerCase();
-      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')) {
-        throw AiException(AiError.quota, e.toString());
+      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')
+          || msg.contains('prepayment') || msg.contains('credits') || msg.contains('billing')) {
+        throw const AiException(AiError.quota);
       }
       if (msg.contains('404') || msg.contains('not found') || msg.contains('not supported')) {
-        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible: ${e.toString()}');
+        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible');
       }
       if (msg.contains('api_not_enabled') || msg.contains('service') || msg.contains('403')
           || msg.contains('app check') || msg.contains('permission')) {
-        throw AiException(AiError.noConfig, e.toString());
+        throw const AiException(AiError.noConfig);
       }
-      throw AiException(AiError.unknown, e.toString());
+      throw const AiException(AiError.unknown);
     } catch (e) {
-      throw AiException(AiError.unknown, e.toString());
+      if (e is AiException) rethrow;
+      throw const AiException(AiError.unknown);
     }
   }
 
@@ -252,20 +258,21 @@ class GeminiAdapter implements AiAdapter {
       throw AiException(AiError.noConfig, e.toString());
     } on FirebaseAIException catch (e) {
       final msg = e.toString().toLowerCase();
-      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')) {
-        throw AiException(AiError.quota, e.toString());
+      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')
+          || msg.contains('prepayment') || msg.contains('credits') || msg.contains('billing')) {
+        throw const AiException(AiError.quota);
       }
-      // Modelo no disponible: 404, model_not_found, model not supported.
       if (msg.contains('404') || msg.contains('not found') || msg.contains('not supported')) {
-        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible: ${e.toString()}');
+        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible');
       }
       if (msg.contains('api_not_enabled') || msg.contains('service') || msg.contains('403')
           || msg.contains('app check') || msg.contains('permission')) {
-        throw AiException(AiError.noConfig, e.toString());
+        throw const AiException(AiError.noConfig);
       }
-      throw AiException(AiError.unknown, e.toString());
+      throw const AiException(AiError.unknown);
     } catch (e) {
-      throw AiException(AiError.unknown, e.toString());
+      if (e is AiException) rethrow;
+      throw const AiException(AiError.unknown);
     }
   }
 
@@ -324,7 +331,7 @@ class GeminiAdapter implements AiAdapter {
 
 // ── Adaptador simulado (tests) ────────────────────────────────────────────────
 
-class MockAiAdapter implements AiAdapter {
+class MockAiAdapter implements AiAdapter, JsonAiAdapter {
   AiError? injectError;
   String chatResponse;
   FoodAnalysisResult? foodResponse;
@@ -431,7 +438,7 @@ FoodAnalysisResult _parseAnalysis(String raw, String requestId) {
       throw const AiException(AiError.invalidResponse, 'item not an object');
     }
     final name = item['name'];
-    if (name == null || name is! String) {
+    if (name == null || name is! String || name.trim().isEmpty) {
       throw const AiException(AiError.invalidResponse, 'missing name');
     }
     final qtyRaw = item['qty'];
@@ -439,17 +446,20 @@ FoodAnalysisResult _parseAnalysis(String raw, String requestId) {
       throw const AiException(AiError.invalidResponse, 'invalid qty type');
     }
     final qty = qtyRaw.toDouble();
-    if (qty <= 0) {
+    if (!qty.isFinite || qty <= 0) {
       throw const AiException(AiError.invalidResponse, 'qty must be > 0');
     }
     final unit = (item['unit'] ?? 'g').toString();
+    if (!['g', 'ml', 'unidad'].contains(unit)) {
+      throw const AiException(AiError.invalidResponse, 'unsupported unit');
+    }
 
     double? safeNum(String key) {
       final v = item[key];
       if (v == null) return null;
       if (v is! num) throw const AiException(AiError.invalidResponse, 'invalid numeric field');
       final d = v.toDouble();
-      if (d < 0) throw const AiException(AiError.invalidResponse, 'negative nutrient value');
+      if (!d.isFinite || d < 0) throw const AiException(AiError.invalidResponse, 'negative nutrient value');
       return d;
     }
 
@@ -457,6 +467,16 @@ FoodAnalysisResult _parseAnalysis(String raw, String requestId) {
     final protein = safeNum('protein');
     final carbs   = safeNum('carbs');
     final fat     = safeNum('fat');
+
+    // Sanity: kcal absolute cap (pure fat ≈ 9 kcal/g; nothing realistic exceeds
+    // 9000 kcal for a single food item in any reasonable serving).
+    if (kcal != null && kcal > 9000) {
+      throw const AiException(AiError.invalidResponse, 'kcal > 9000: disproportionate');
+    }
+    // Density cap for measured units: even pure fat is <9.5 kcal/g.
+    if (kcal != null && (unit == 'g' || unit == 'ml') && kcal > qty * 10) {
+      throw const AiException(AiError.invalidResponse, 'kcal density > 10 kcal/unit: disproportionate');
+    }
 
     final catalogMatch = _matchCatalog(name);
     proposals.add(FoodProposal(

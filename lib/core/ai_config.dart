@@ -4,8 +4,7 @@
 /// no se incrusta ninguna API key en el cliente.
 ///
 /// Modelo: gemini-3.5-flash-lite
-/// — estable, Gemini 3.x Flash-Lite.
-/// — Soporta texto, visión y salida estructurada (responseSchema).
+/// — Ligero y rápido; soporta texto, visión y salida estructurada (responseSchema).
 /// — Ver modelos disponibles: https://firebase.google.com/docs/ai-logic/models
 /// — gemini-2.0-flash retirado el 1-jun-2026; gemini-4-argon requiere Blaze plan.
 ///

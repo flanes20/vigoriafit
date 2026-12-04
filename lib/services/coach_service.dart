@@ -116,10 +116,25 @@ class CoachService {
         fromAi: false,
         error: e.kind,
       );
+    } catch (e) {
+      // Excepción inesperada del adaptador (no AiException): no debe crashear la UI.
+      sw.stop();
+      debugPrint('[KPI_COACH] ${sw.elapsedMilliseconds}ms | UNEXPECTED: $e');
+      if (_disposed || _pendingRequestId != reqId) {
+        return const CoachResponse(text: '', fromAi: false);
+      }
+      return CoachResponse(
+        text: _errorMessage(AiError.unknown, e.toString()),
+        fromAi: false,
+        error: AiError.unknown,
+      );
     }
   }
 
-  void clearHistory() => _history.clear();
+  void clearHistory() {
+    _pendingRequestId = null;
+    _history.clear();
+  }
 
   void dispose() {
     _disposed = true;
@@ -147,9 +162,7 @@ class CoachService {
     AiError.timeout         => 'La IA tardó demasiado. Toca "Reintentar" o prueba más tarde.',
     AiError.blocked         => 'No pude responder a esa consulta.',
     AiError.invalidResponse => 'Respuesta inesperada. Intenta con otra pregunta.',
-    _                       => detail != null && detail.isNotEmpty
-        ? 'Error inesperado ($detail). Intenta de nuevo.'
-        : 'Error inesperado. Intenta de nuevo.',
+    _                       => 'El servicio no está disponible temporalmente. Intenta de nuevo.',
   };
 
   static String errorLabel(AiError? kind) => switch (kind) {

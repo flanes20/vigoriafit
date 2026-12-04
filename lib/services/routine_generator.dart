@@ -460,7 +460,7 @@ class RoutineGenerator {
   /// Intenta con IA y cae al generador por reglas si algo falla.
   static Future<GeneratedRoutine> generate(
     RoutineRequest r, {
-    AiAdapter? adapter,
+    JsonAiAdapter? adapter,
     int seed = 0,
     String? id,
   }) async {

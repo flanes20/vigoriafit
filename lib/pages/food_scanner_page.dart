@@ -36,11 +36,34 @@ class _EditableProposal {
     qtyCtrl.dispose();
   }
 
-  double get qty => double.tryParse(qtyCtrl.text) ?? proposal.estimatedQty;
+  double get qty {
+    final v = double.tryParse(qtyCtrl.text) ?? proposal.estimatedQty;
+    return v.isFinite && v > 0 ? v : proposal.estimatedQty;
+  }
   String get name => nameCtrl.text.trim();
+
+  /// Returns true if [newUnit] can replace the current unit without changing
+  /// the nutritional reference. Only the same unit is compatible: g and ml are
+  /// both continuous quantities but represent different physical dimensions
+  /// (mass vs. volume) and cannot be exchanged without a density factor we
+  /// don't have. 'unidad' is a count and is never compatible with g/ml.
+  bool isUnitCompatible(String newUnit) => newUnit == unit;
+
+  // S7-E08: When fromCatalog=true the saved FoodRecord uses catalog reference
+  // values, so the preview must also use them to avoid a display/save mismatch.
+  FoodCatalogItem? _catalogItem() {
+    if (!fromCatalog || proposal.catalogId == null) return null;
+    final id = proposal.catalogId!;
+    for (final cat in FoodCatalog.all) {
+      if (cat.id == id) return cat;
+    }
+    return null;
+  }
 
   double? get kcal {
     final q = qty;
+    final cat = _catalogItem();
+    if (cat != null) return cat.refQty > 0 ? cat.kcal * q / cat.refQty : cat.kcal;
     final k = proposal.kcalEstimated;
     if (k == null) return null;
     final refQty = proposal.estimatedQty;
@@ -49,6 +72,8 @@ class _EditableProposal {
 
   double? get protein {
     final q = qty;
+    final cat = _catalogItem();
+    if (cat != null) return cat.refQty > 0 ? cat.proteinG * q / cat.refQty : cat.proteinG;
     final p = proposal.proteinEstimated;
     if (p == null) return null;
     final refQty = proposal.estimatedQty;
@@ -57,6 +82,8 @@ class _EditableProposal {
 
   double? get carbs {
     final q = qty;
+    final cat = _catalogItem();
+    if (cat != null) return cat.refQty > 0 ? cat.carbsG * q / cat.refQty : cat.carbsG;
     final c = proposal.carbsEstimated;
     if (c == null) return null;
     final refQty = proposal.estimatedQty;
@@ -65,6 +92,8 @@ class _EditableProposal {
 
   double? get fat {
     final q = qty;
+    final cat = _catalogItem();
+    if (cat != null) return cat.refQty > 0 ? cat.fatG * q / cat.refQty : cat.fatG;
     final f = proposal.fatEstimated;
     if (f == null) return null;
     final refQty = proposal.estimatedQty;
@@ -75,7 +104,13 @@ class _EditableProposal {
 /// Escáner de comida con IA: saca/elige una foto, la IA analiza y el usuario
 /// revisa y corrige antes de guardar.
 class FoodScannerPage extends StatefulWidget {
-  const FoodScannerPage({super.key});
+  const FoodScannerPage({super.key, this.testAdapter, this.testInitialBytes});
+
+  /// Inyectado solo en pruebas de widget; en producción se usa null.
+  final AiAdapter? testAdapter;
+
+  /// Bytes de imagen sintética para pruebas de widget (omite ImagePicker).
+  final Uint8List? testInitialBytes;
 
   @override
   State<FoodScannerPage> createState() => _FoodScannerPageState();
@@ -83,7 +118,7 @@ class FoodScannerPage extends StatefulWidget {
 
 class _FoodScannerPageState extends State<FoodScannerPage> {
   final _picker = ImagePicker();
-  final _adapter = kUseGeminiAI ? GeminiAdapter() : MockAiAdapter(injectError: AiError.noConfig);
+  late final AiAdapter _adapter;
 
   _ScanState _state = _ScanState.idle;
   Uint8List? _bytes;
@@ -93,6 +128,17 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
   List<_EditableProposal> _proposals = [];
   MealType _mealType = MealType.almuerzo;
   final DateTime _consumedAt = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _adapter = widget.testAdapter ??
+        (kUseGeminiAI ? GeminiAdapter() : MockAiAdapter(injectError: AiError.noConfig));
+    if (widget.testInitialBytes != null) {
+      _bytes = widget.testInitialBytes;
+      _state = _ScanState.picking;
+    }
+  }
 
   @override
   void dispose() {
@@ -107,6 +153,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
       final x = await _picker.pickImage(source: source, imageQuality: 70, maxWidth: 1024);
       if (x == null) return;
       final bytes = await x.readAsBytes();
+      if (!mounted) return;
       setState(() {
         _bytes = bytes;
         _lastError = null;
@@ -133,6 +180,13 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
       final reqId = _uuid.v4();
       final res = await _adapter.analyzeFood(_bytes!, requestId: reqId);
       if (!mounted) return;
+      if (res.proposals.isEmpty) {
+        setState(() {
+          _lastError = const AiException(AiError.invalidResponse, 'no_food');
+          _state = _ScanState.idle;
+        });
+        return;
+      }
       setState(() {
         for (final p in _proposals) {
           p.dispose();
@@ -156,16 +210,21 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
   }
 
   Future<void> _save() async {
+    // Guard against double-tap: if already saving, do nothing.
+    if (_state == _ScanState.saving) return;
+    // Capture UID and proposals snapshot before any await (H12).
     final store = AppStore.instance;
+    final uid = store.currentUid ?? '';
+    final proposals = List<_EditableProposal>.from(_proposals);
     setState(() => _state = _ScanState.saving);
 
     final now = DateTime.now();
     final errors = <String>[];
 
-    for (final ep in _proposals) {
+    for (final ep in proposals) {
       if (ep.name.isEmpty) continue;
       final qty = ep.qty;
-      if (qty <= 0) continue;
+      if (!qty.isFinite || qty <= 0) continue;
 
       // Build FoodRecord from catalog or AI estimate
       FoodRecord record;
@@ -176,7 +235,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
         );
         record = FoodRecord(
           id:         ep.itemId,
-          uid:        store.currentUid ?? '',
+          uid:        uid,
           foodId:     cat.id,
           foodName:   ep.name,
           refQty:     cat.refQty,
@@ -185,6 +244,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
           proteinRef: cat.proteinG,
           carbsRef:   cat.carbsG,
           fatRef:     cat.fatG,
+          aiSource:   'AI catalog match',
           quantity:   qty,
           unit:       ep.unit,
           mealType:   _mealType,
@@ -202,7 +262,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
 
         record = FoodRecord(
           id:         ep.itemId,
-          uid:        store.currentUid ?? '',
+          uid:        uid,
           foodId:     'ai_${ep.itemId}',
           foodName:   ep.name,
           refQty:     refQty > 0 ? refQty : qty,
@@ -242,17 +302,24 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
     }
   }
 
-  String _errorMsg(AiException e) => switch (e.kind) {
-    AiError.noConfig      => 'Necesitas configurar la IA para el escáner. Puedes registrar manualmente.',
-    AiError.noNetwork     => 'Sin conexión. Revisa el internet e intenta de nuevo.',
-    AiError.timeout       => 'La IA tardó demasiado. Intenta de nuevo.',
-    AiError.invalidResponse => 'No pude leer la respuesta. La IA puede no haber reconocido la comida.',
-    AiError.blocked       => 'No puedo analizar esa imagen.',
-    _                     => 'Error inesperado. Intenta de nuevo.',
-  };
+  String _errorMsg(AiException e) {
+    if (e.kind == AiError.invalidResponse && e.detail == 'no_food') {
+      return 'No se detectaron alimentos en la imagen. Intenta fotografiar un plato de comida.';
+    }
+    return switch (e.kind) {
+      AiError.noConfig      => 'El escáner no está disponible. Puedes registrar manualmente.',
+      AiError.noNetwork     => 'Sin conexión. Revisa el internet e intenta de nuevo.',
+      AiError.timeout       => 'La IA tardó demasiado. Intenta de nuevo.',
+      AiError.quota         => 'El servicio de análisis no está disponible temporalmente.',
+      AiError.invalidResponse => 'No se pudo analizar la imagen. Intenta con otra foto.',
+      AiError.blocked       => 'No puedo analizar esa imagen.',
+      _                     => 'El servicio no está disponible temporalmente. Intenta de nuevo.',
+    };
+  }
 
   bool _canRetry(AiException e) =>
-      e.kind == AiError.noNetwork || e.kind == AiError.timeout || e.kind == AiError.invalidResponse;
+      e.kind == AiError.noNetwork || e.kind == AiError.timeout ||
+      (e.kind == AiError.invalidResponse && e.detail != 'no_food');
 
   @override
   Widget build(BuildContext context) {
@@ -477,9 +544,9 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
               // Ítems
               ...List.generate(_proposals.length, (i) => _proposalTile(i)),
 
-              // Agregar alimento
+              // Agregar alimento — F2: disabled during save to prevent snapshot mutation
               TextButton.icon(
-                onPressed: () => setState(() {
+                onPressed: _state == _ScanState.saving ? null : () => setState(() {
                   _proposals.add(_EditableProposal(const FoodProposal(
                     suggestedName: '',
                     estimatedQty: 100,
@@ -588,6 +655,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
               Expanded(
                 child: TextField(
                   controller: ep.nameCtrl,
+                  enabled: _state != _ScanState.saving,
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     labelText: 'Nombre',
@@ -597,9 +665,11 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
                 ),
               ),
               const SizedBox(width: 8),
+              // F2: disabled during save to prevent snapshot mutation
               IconButton(
-                icon: Icon(Icons.close_rounded, color: AppColors.muted),
-                onPressed: () => setState(() {
+                icon: Icon(Icons.close_rounded,
+                    color: _state == _ScanState.saving ? AppColors.faint : AppColors.muted),
+                onPressed: _state == _ScanState.saving ? null : () => setState(() {
                   _proposals[i].dispose();
                   _proposals.removeAt(i);
                 }),
@@ -614,6 +684,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
                 child: TextField(
                   controller: ep.qtyCtrl,
                   keyboardType: TextInputType.number,
+                  enabled: _state != _ScanState.saving,
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     labelText: 'Cantidad',
@@ -626,9 +697,34 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
               DropdownButton<String>(
                 value: ep.unit,
                 underline: const SizedBox(),
-                onChanged: (v) => setState(() => ep.unit = v!),
+                onChanged: _state == _ScanState.saving
+                    ? null
+                    : (v) {
+                        if (v == null) return;
+                        if (!ep.isUnitCompatible(v)) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'No se puede cambiar a "$v": unidad incompatible '
+                                'con la referencia "${ep.proposal.estimatedUnit}".',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        setState(() => ep.unit = v);
+                      },
                 items: ['g', 'ml', 'unidad']
-                    .map((u) => DropdownMenuItem(value: u, child: Text(u)))
+                    .map((u) => DropdownMenuItem(
+                          value: u,
+                          enabled: ep.isUnitCompatible(u),
+                          child: Text(
+                            u,
+                            style: ep.isUnitCompatible(u)
+                                ? null
+                                : TextStyle(color: AppColors.muted),
+                          ),
+                        ))
                     .toList(),
               ),
               const Spacer(),

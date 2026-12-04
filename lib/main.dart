@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -24,30 +25,74 @@ void main() async {
   Object? startupError;
   StackTrace? startupStack;
   try {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-    // App Check: protege Firebase AI Logic contra uso no autorizado.
-    // En simulador/debug → proveedor debug (requiere token registrado en consola).
-    // En dispositivo real → App Attest (iOS) / Play Integrity (Android).
-    // Sin App Check enforced en consola, las llamadas funcionan igual;
-    // el enforce se activa desde Firebase Console cuando App Check esté validado.
-    //
-    // Un fallo de App Check NO debe impedir abrir la app: Play Integrity falla
-    // en APKs instalados fuera de Play Store (p. ej. pruebas internas). Sin
-    // App Check, la IA sigue funcionando mientras no esté "enforced" y, si lo
-    // está, la app cae a sus respuestas por reglas.
-    try {
-      await FirebaseAppCheck.instance.activate(
-        androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
-        appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
+    // En modo emulador el GoogleService-Info.plist debe contener opciones demo
+    // (fake-api-key / demo-vigoriafit) para evitar error [core/duplicate-app]:
+    // Firebase iOS SDK 11+ auto-configura desde el plist antes de main() y la
+    // platform interface lanza si la API key del plist no coincide con _options.
+    if (_useEmulator) {
+      await Firebase.initializeApp(
+        options: const FirebaseOptions(
+          apiKey: 'fake-api-key',
+          appId: '1:123456789:ios:abcdef123456',
+          messagingSenderId: '123456789',
+          projectId: 'demo-vigoriafit',
+        ),
       );
-    } catch (e) {
-      debugPrint('App Check no disponible: $e');
+    } else {
+      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    }
+    // App Check: protege Firebase AI Logic contra uso no autorizado.
+    // USE_EMULATOR=true → se omite App Check (el emulador no lo valida y
+    //   AppleProvider.debug bloquea indefinidamente sin token en consola).
+    // kDebugMode → proveedor debug (requiere token registrado en consola).
+    // Producción → App Attest (iOS) / Play Integrity (Android).
+    // La activación se aísla en su propio try-catch porque Play Integrity falla
+    // en APKs distribuidos fuera de Google Play (ej. Firebase App Distribution).
+    // Como App Check enforcement está desactivado, el fallo es no-fatal y todos
+    // los servicios de Firebase siguen operativos.
+    if (!_useEmulator) {
+      if (kDebugMode) {
+        // Debug: activar sincrónicamente para que los tests puedan usar el provider.
+        try {
+          await FirebaseAppCheck.instance.activate(
+            androidProvider: AndroidProvider.debug,
+            appleProvider: AppleProvider.debug,
+          );
+        } catch (appCheckError) {
+          debugPrint('[AppCheck] activate debug no-fatal: $appCheckError');
+        }
+      } else {
+        // Release: Play Integrity puede fallar en APKs distribuidos fuera de
+        // Google Play (FAD). App Attest puede fallar en dispositivos sin
+        // soporte. Se awaita con try-catch para que Firebase quede inicializado
+        // en orden antes del primer acceso a Firestore. App Check enforcement
+        // está desactivado → el fallo es no-fatal y todos los servicios siguen
+        // operativos.
+        try {
+          await FirebaseAppCheck.instance.activate(
+            androidProvider: AndroidProvider.playIntegrity,
+            appleProvider: AppleProvider.appAttest,
+          );
+        } catch (appCheckError) {
+          debugPrint('[AppCheck] activate release no-fatal: $appCheckError');
+        }
+      }
     }
     if (_useEmulator) {
-      await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
-      FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
+      // Los emuladores escuchan solo en 127.0.0.1 (firebase.json).
+      // Android requiere "adb reverse tcp:PORT tcp:PORT" para que localhost
+      // en el emulador Android apunte al host. iOS usa localhost directamente.
+      const emulatorHost = 'localhost';
+      await FirebaseAuth.instance.useAuthEmulator(emulatorHost, 9099);
+      // Desactivar persistencia offline ANTES de useFirestoreEmulator para que
+      // useFirestoreEmulator preserve el flag vía copyWith. Sin esto el SDK iOS
+      // confirma transacciones localmente sin esperar ACK del servidor, lo que
+      // rompe las pruebas de integración que verifican datos vía REST.
+      FirebaseFirestore.instance.settings =
+          const Settings(persistenceEnabled: false, cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED);
+      FirebaseFirestore.instance.useFirestoreEmulator(emulatorHost, 8080);
+      FirebaseFunctions.instanceFor(region: 'us-central1')
+          .useFunctionsEmulator(emulatorHost, 5001);
       // Aplicar flags de prueba ANTES de cargar el perfil para que el estado
       // de red esté listo cuando _restoreAccount empiece a llamar a Firestore.
       await DebugNetworkController.applyStartupFlags();
@@ -57,7 +102,10 @@ void main() async {
     // En modo emulador no se solicitan permisos de notificaciones para no
     // bloquear la UI con el diálogo del sistema durante pruebas automatizadas.
     if (!_useEmulator) await Notifications.init();
-    await AppStore.instance.load();
+    // En modo emulador (pruebas de integración), el singleton AppStore
+    // no se inicializa: cada test gestiona su propio estado para evitar
+    // que las operaciones de fondo del singleton interfieran con las pruebas.
+    if (!_useEmulator) await AppStore.instance.load();
   } catch (e, st) {
     startupError = e;
     startupStack = st;
@@ -118,6 +166,88 @@ class _StartupErrorApp extends StatelessWidget {
   }
 }
 
+/// Pantalla de error de sesión con estado de reintento visible.
+/// Muestra "Reintentando..." mientras la operación está en curso para que
+/// los usuarios vean feedback inmediato al tocar "Reintentar".
+class _SessionErrorScreen extends StatefulWidget {
+  final String message;
+  final Future<void> Function() onRetry;
+  final Future<void> Function() onLogout;
+  const _SessionErrorScreen({
+    required this.message,
+    required this.onRetry,
+    required this.onLogout,
+  });
+
+  @override
+  State<_SessionErrorScreen> createState() => _SessionErrorScreenState();
+}
+
+class _SessionErrorScreenState extends State<_SessionErrorScreen> {
+  bool _retrying = false;
+  bool _loggingOut = false;
+
+  Future<void> _retry() async {
+    if (_retrying || _loggingOut) return;
+    setState(() => _retrying = true);
+    try {
+      await widget.onRetry();
+    } finally {
+      if (mounted) setState(() => _retrying = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    if (_retrying || _loggingOut) return;
+    setState(() => _loggingOut = true);
+    try {
+      await widget.onLogout();
+    } finally {
+      if (mounted) setState(() => _loggingOut = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(widget.message, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: (_retrying || _loggingOut) ? null : _retry,
+                  child: _retrying
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Reintentar'),
+                ),
+                TextButton(
+                  onPressed: (_retrying || _loggingOut) ? null : _logout,
+                  child: _loggingOut
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Cerrar sesión'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class VigoriaFitApp extends StatelessWidget {
   const VigoriaFitApp({super.key});
 
@@ -169,29 +299,10 @@ class VigoriaFitApp extends StatelessWidget {
                 );
               }
               if (s.sessionError != null) {
-                return Scaffold(
-                  body: SafeArea(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(s.sessionError!, textAlign: TextAlign.center),
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: s.retryProfile,
-                              child: const Text('Reintentar'),
-                            ),
-                            TextButton(
-                              onPressed: s.logout,
-                              child: const Text('Cerrar sesión'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                return _SessionErrorScreen(
+                  message: s.sessionError!,
+                  onRetry: s.retryProfile,
+                  onLogout: s.logout,
                 );
               }
               if (!s.authed) return const AuthPage();
