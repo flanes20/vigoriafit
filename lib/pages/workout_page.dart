@@ -60,9 +60,12 @@ class _WorkoutTabState extends State<WorkoutTab> {
                               fontWeight: FontWeight.w800,
                               color: AppColors.ink)),
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.history_rounded),
-                      tooltip: 'Historial',
+                    TextButton.icon(
+                      icon: const Icon(Icons.calendar_month_rounded, size: 18),
+                      label: const Text('Historial'),
+                      style: TextButton.styleFrom(
+                          foregroundColor: AppColors.ink,
+                          padding: const EdgeInsets.symmetric(horizontal: 8)),
                       onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute(
                               builder: (_) => const WorkoutHistoryPage())),

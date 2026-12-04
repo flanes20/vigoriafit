@@ -1,3 +1,5 @@
+// Carpeta fuera de test/: el analizador no la reconoce como pruebas.
+// ignore_for_file: invalid_use_of_visible_for_testing_member
 /// Pruebas de la biblioteca de ejercicios, el generador de rutinas (reglas e
 /// IA simulada), el plan semanal y las rutinas propias.
 library;

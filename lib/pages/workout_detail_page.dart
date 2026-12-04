@@ -9,6 +9,8 @@ import '../core/theme.dart';
 import '../models/exercise_log.dart';
 import '../models/workout.dart';
 import '../models/workout_session.dart';
+import '../data/exercise_library.dart';
+import 'exercise_picker_page.dart';
 import '../services/alarm_service.dart';
 import '../services/store.dart';
 import '../widgets/exercise_image.dart';
@@ -443,6 +445,7 @@ class WorkoutDetailPage extends StatelessWidget {
                           ),
                         ),
                       ],
+                      _Alternatives(exercise: e),
                       const SizedBox(height: 16),
                       _RestTimer(seconds: e.restSeconds),
                       const SizedBox(height: 16),
@@ -610,7 +613,13 @@ class _ProgressLoggerState extends State<_ProgressLogger> {
         inputFormatters: decimal
             ? [FilteringTextInputFormatter.allow(RegExp(r'[\d,.]'))]
             : [FilteringTextInputFormatter.digitsOnly],
-        decoration: InputDecoration(hintText: hint, isDense: true),
+        decoration: InputDecoration(
+          hintText: hint,
+          isDense: true,
+          hintStyle: TextStyle(fontSize: 14, color: AppColors.faint),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+        ),
       );
 
   @override
@@ -771,11 +780,11 @@ class _ProgressLoggerState extends State<_ProgressLogger> {
               Row(
                 children: switch (_type) {
                   TrackingType.repsAndLoad => [
-                      Expanded(flex: 2, child: _field(_kg, 'Peso (kg)', decimal: true)),
+                      Expanded(flex: 4, child: _field(_kg, 'Peso (kg)', decimal: true)),
                       const SizedBox(width: 8),
-                      Expanded(child: _field(_sets, 'Series')),
+                      Expanded(flex: 3, child: _field(_sets, 'Series')),
                       const SizedBox(width: 8),
-                      Expanded(child: _field(_reps, 'Reps')),
+                      Expanded(flex: 3, child: _field(_reps, 'Reps')),
                     ],
                   TrackingType.reps => [
                       Expanded(child: _field(_sets, 'Series')),
@@ -1083,6 +1092,84 @@ class _RestTimerState extends State<_RestTimer> {
             constraints: const BoxConstraints(),
             tooltip: _running ? 'Pausar' : 'Iniciar descanso',
           ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Alternativas (máquina o mancuernas ocupadas) ────────────────────────────
+
+/// Muestra ejercicios para el mismo músculo, priorizando otro equipamiento.
+class _Alternatives extends StatelessWidget {
+  final Exercise exercise;
+  const _Alternatives({required this.exercise});
+
+  @override
+  Widget build(BuildContext context) {
+    final def = ExerciseLibrary.resolve(exercise.pose);
+    if (def == null) return const SizedBox.shrink();
+    final alts = ExerciseLibrary.alternativesFor(def)
+      ..sort((a, b) => (a.equipment != def.equipment ? 0 : 1)
+          .compareTo(b.equipment != def.equipment ? 0 : 1));
+    if (alts.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.swap_horiz_rounded, size: 16, color: AppColors.brand),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('¿Ocupado? Alternativas para ${def.primary.label.toLowerCase()}',
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 112,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: alts.length.clamp(0, 6),
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final a = alts[i];
+                return InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => showExerciseInfo(context, a),
+                  child: SizedBox(
+                    width: 112,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ExerciseImage(pose: a.id, width: 112, height: 66, radius: 10),
+                        const SizedBox(height: 4),
+                        Text(a.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.ink)),
+                        Text(a.equipment.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Text('Durante el entrenamiento usa "¿Ocupado? Cambiar ejercicio".',
+              style: TextStyle(fontSize: 11, color: AppColors.faint)),
         ],
       ),
     );

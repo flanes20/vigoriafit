@@ -1,3 +1,5 @@
+// Carpeta fuera de test/: el analizador no la reconoce como pruebas.
+// ignore_for_file: invalid_use_of_visible_for_testing_member
 /// Pruebas del registro según tipo de ejercicio: cronómetro para ejercicios
 /// por tiempo, "Tu progreso" sin peso para cardio/peso corporal y traspaso de
 /// lo registrado en la sesión al historial de progreso.

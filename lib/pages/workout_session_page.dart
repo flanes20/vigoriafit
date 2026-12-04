@@ -7,6 +7,9 @@ import 'package:flutter/services.dart';
 import '../core/theme.dart';
 import '../widgets/exercise_image.dart';
 import '../widgets/exercise_timer.dart';
+import '../data/exercise_library.dart';
+import '../services/routine_generator.dart';
+import 'exercise_picker_page.dart';
 import '../models/workout_session.dart';
 import '../services/account_preferences.dart';
 import '../services/store.dart';
@@ -220,6 +223,7 @@ class _WorkoutSessionPageState extends State<WorkoutSessionPage>
                         .asMap()
                         .entries
                         .map((entry) => _ExerciseTab(
+                              key: ValueKey('${entry.key}|${entry.value.pose}|${entry.value.exerciseName}'),
                               session: session,
                               exercise: entry.value,
                               exerciseIndex: entry.key,
@@ -261,6 +265,7 @@ class _ExerciseTab extends StatefulWidget {
   final VoidCallback? onNextExercise;
 
   const _ExerciseTab({
+    super.key,
     required this.session,
     required this.exercise,
     required this.exerciseIndex,
@@ -368,6 +373,145 @@ class _ExerciseTabState extends State<_ExerciseTab>
     }
   }
 
+  /// Alternativas para el mismo músculo, priorizando otro equipamiento
+  /// (si la máquina o las mancuernas están ocupadas).
+  Future<void> _showAlternatives() async {
+    final ex = widget.exercise;
+    final def = ExerciseLibrary.resolve(ex.pose);
+    final inSession = widget.session.exercises.map((e) => e.pose).toSet();
+    final alternatives = def == null
+        ? <ExerciseDef>[]
+        : (ExerciseLibrary.alternativesFor(def)
+              .where((a) => !inSession.contains(a.id))
+              .toList()
+          ..sort((a, b) => (a.equipment != def.equipment ? 0 : 1)
+              .compareTo(b.equipment != def.equipment ? 0 : 1)));
+
+    final picked = await showModalBottomSheet<ExerciseDef>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.75),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+                child: Text('Cambiar ${ex.exerciseName}',
+                    style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.ink)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  def == null
+                      ? 'Busca otro ejercicio en la biblioteca.'
+                      : 'Mismo músculo (${def.primary.label.toLowerCase()}), '
+                          'primero con otro equipo.',
+                  style: TextStyle(fontSize: 12.5, color: AppColors.muted),
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  children: [
+                    ...alternatives.take(8).map((a) => ListTile(
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 8),
+                          leading: ExerciseImage(
+                              pose: a.id, width: 56, height: 44, radius: 9),
+                          title: Text(a.name,
+                              style: const TextStyle(
+                                  fontSize: 14, fontWeight: FontWeight.w700)),
+                          subtitle: Text(
+                              '${a.equipment.label}'
+                              '${def != null && a.equipment == def.equipment ? ' · mismo equipo' : ''}',
+                              style: const TextStyle(fontSize: 12)),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => Navigator.pop(ctx, a),
+                        )),
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                      leading: const Icon(Icons.search_rounded),
+                      title: const Text('Buscar otro ejercicio'),
+                      onTap: () async {
+                        final other = await Navigator.of(ctx).push<ExerciseDef>(
+                          MaterialPageRoute(
+                            builder: (_) => ExercisePickerPage(
+                              single: true,
+                              title: 'Cambiar ${ex.exerciseName}',
+                              initialMuscle: def?.primary,
+                              excludeIds: inSession,
+                              suggestions: alternatives,
+                            ),
+                          ),
+                        );
+                        if (other != null && ctx.mounted) {
+                          Navigator.pop(ctx, other);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+
+    if (ex.series.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('¿Cambiar ejercicio?'),
+          content: Text('Tienes ${ex.series.length} serie(s) registradas en '
+              '${ex.exerciseName}. Se descartarán al cambiarlo por ${picked.name}.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancelar')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Cambiar')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+
+    final p = AppStore.instance.profile;
+    final rx = RoutineGenerator.prescription(picked, p.goal, p.level);
+    await widget.svc.replaceExercise(
+      widget.exerciseIndex,
+      SessionExercise(
+        exerciseIndex: ex.exerciseIndex,
+        exerciseName: picked.name,
+        setsTarget: rx.sets,
+        pose: picked.id,
+        trackingType: picked.tracking,
+        restSeconds: rx.rest,
+      ),
+      widget.prefs,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Cambiado por ${picked.name}.')),
+    );
+  }
+
   void _startEdit(SeriesEntry s) {
     _editingId = s.id;
     if (s.reps != null) _repsCtrl.text = s.reps.toString();
@@ -419,7 +563,20 @@ class _ExerciseTabState extends State<_ExerciseTab>
             ),
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: _showAlternatives,
+            icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+            label: const Text('¿Ocupado? Cambiar ejercicio'),
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
         // Series realizadas
         if (ex.series.isNotEmpty) ...[
           Text('Series registradas',
