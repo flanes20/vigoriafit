@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
+import '../widgets/exercise_image.dart';
+import '../widgets/exercise_timer.dart';
 import '../models/workout_session.dart';
 import '../services/account_preferences.dart';
 import '../services/store.dart';
@@ -112,6 +114,10 @@ class _WorkoutSessionPageState extends State<WorkoutSessionPage>
     if (!proceed || !mounted) return;
 
     await _svc.finishSession(_prefs, FirebaseFirestore.instance);
+    // Lo registrado en la sesión pasa a "Tu progreso" de cada ejercicio.
+    try {
+      await AppStore.instance.recordSessionProgress(session);
+    } catch (_) {}
     if (!mounted) return;
     _elapsedTimer?.cancel();
     Navigator.of(context).pop(true);
@@ -267,7 +273,14 @@ class _ExerciseTab extends StatefulWidget {
   State<_ExerciseTab> createState() => _ExerciseTabState();
 }
 
-class _ExerciseTabState extends State<_ExerciseTab> {
+class _ExerciseTabState extends State<_ExerciseTab>
+    with AutomaticKeepAliveClientMixin {
+  // Mantiene el estado (y el cronómetro) al cambiar de pestaña.
+  @override
+  bool get wantKeepAlive => true;
+
+  /// Para ejercicios por tiempo: escribir los segundos en vez del cronómetro.
+  bool _manual = false;
   final _repsCtrl = TextEditingController();
   final _loadCtrl = TextEditingController();
   final _durCtrl = TextEditingController();
@@ -282,7 +295,7 @@ class _ExerciseTabState extends State<_ExerciseTab> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({int? durationOverride}) async {
     if (_submitting) return;
     final ex = widget.exercise;
 
@@ -310,7 +323,7 @@ class _ExerciseTabState extends State<_ExerciseTab> {
       }
     }
     if (ex.trackingType == TrackingType.duration) {
-      dur = int.tryParse(_durCtrl.text.trim());
+      dur = durationOverride ?? int.tryParse(_durCtrl.text.trim());
       if (dur == null || dur <= 0) {
         _showError('Escribe la duración en segundos.');
         return;
@@ -374,21 +387,17 @@ class _ExerciseTabState extends State<_ExerciseTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final ex = widget.exercise;
+    final useTimer = ex.trackingType == TrackingType.duration &&
+        _editingId == null &&
+        !_manual;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 120),
       children: [
         Row(
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.asset(
-                'assets/exercises/${ex.pose}.png',
-                width: 60,
-                height: 60,
-                fit: BoxFit.cover,
-              ),
-            ),
+            ExerciseImage(pose: ex.pose, width: 60, height: 60, radius: 12, animate: true),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -426,6 +435,36 @@ class _ExerciseTabState extends State<_ExerciseTab> {
               )),
           const SizedBox(height: 16),
         ],
+        // Ejercicio por tiempo: cronómetro que guarda la serie al terminar.
+        if (useTimer)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceAlt,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  'Serie ${ex.series.length + 1}',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.ink),
+                ),
+                const SizedBox(height: 10),
+                ExerciseTimer(
+                  targetSeconds: parseTargetSeconds(ex.setsTarget),
+                  onSave: (sec) => _submit(durationOverride: sec),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _manual = true),
+                  child: const Text('Ingresar el tiempo a mano'),
+                ),
+              ],
+            ),
+          )
+        else
         // Formulario de nueva serie / edición
         Container(
           padding: const EdgeInsets.all(16),
@@ -448,14 +487,18 @@ class _ExerciseTabState extends State<_ExerciseTab> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  if (_editingId != null) ...[
+                  if (_editingId != null ||
+                      (_manual && ex.trackingType == TrackingType.duration)) ...[
                     Expanded(
                       child: OutlinedButton(
                         onPressed: () {
                           _repsCtrl.clear();
                           _loadCtrl.clear();
                           _durCtrl.clear();
-                          setState(() => _editingId = null);
+                          setState(() {
+                            _editingId = null;
+                            _manual = false;
+                          });
                         },
                         child: const Text('Cancelar'),
                       ),

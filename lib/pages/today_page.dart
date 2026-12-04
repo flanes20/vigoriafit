@@ -4,7 +4,9 @@ import '../core/theme.dart';
 import '../data/nutrition.dart';
 import '../data/workouts.dart';
 import '../models/profile.dart';
+import '../models/week_plan.dart';
 import '../services/store.dart';
+import '../services/week_planner.dart';
 import 'achievements_page.dart';
 import 'settings_page.dart';
 import 'week_plan_page.dart';
@@ -20,8 +22,26 @@ class TodayTab extends StatelessWidget {
       builder: (context, _) {
         final s = AppStore.instance;
         final p = s.profile;
-        final workout = Workouts.todayFor(p);
+        // Si hay un plan semanal vigente, el entreno de hoy sale del plan.
+        final plan = s.weekPlan;
+        final todayPlan = plan != null && !WeekPlanner.isOutdated(plan, p)
+            ? plan.today
+            : null;
+        final todayIdx = DateTime.now().weekday - 1;
+        final restDay = todayPlan != null && todayPlan.isRest;
+        final workout = todayPlan?.workout ?? Workouts.todayFor(p);
+        final planDayIndex = todayPlan?.workout != null ? todayIdx : null;
         final done = s.isWorkoutDoneToday(workout.id);
+        String? nextTraining;
+        if (restDay) {
+          for (var k = 1; k <= 7; k++) {
+            final i = (todayIdx + k) % 7;
+            if (plan!.trainingDays.contains(i)) {
+              nextTraining = WeekPlan.dayNames[i].toLowerCase();
+              break;
+            }
+          }
+        }
         return Scaffold(
           body: SafeArea(
             child: ListView(
@@ -88,7 +108,7 @@ class TodayTab extends StatelessWidget {
                         context,
                         emoji: '🗓️',
                         title: 'Plan semanal',
-                        subtitle: 'Armado por IA',
+                        subtitle: '${p.daysPerWeek} días por semana',
                         onTap: () => Navigator.of(context).push(
                             MaterialPageRoute(builder: (_) => const WeekPlanPage())),
                       ),
@@ -155,6 +175,63 @@ class TodayTab extends StatelessWidget {
                 // Entreno de hoy
                 _sectionTitle('Entreno de hoy'),
                 const SizedBox(height: 8),
+                if (restDay)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 46,
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: AppColors.mintSoft,
+                                  borderRadius: BorderRadius.circular(13),
+                                ),
+                                child: const Icon(Icons.self_improvement_rounded,
+                                    color: AppColors.mint),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Hoy toca descanso',
+                                        style: TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.ink)),
+                                    Text(
+                                        nextTraining != null
+                                            ? 'Camina o estira. Próximo entreno: $nextTraining.'
+                                            : 'Camina o estira suave.',
+                                        style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: AppColors.muted)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) => const WeekPlanPage())),
+                              icon: const Icon(Icons.calendar_month_rounded),
+                              label: const Text('Ver plan semanal'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -199,7 +276,7 @@ class TodayTab extends StatelessWidget {
                               ? OutlinedButton.icon(
                                   onPressed: () => Navigator.of(context).push(
                                       MaterialPageRoute(
-                                          builder: (_) => WorkoutDetailPage(
+                                          builder: (_) => WorkoutDetailPage(planDayIndex: planDayIndex,
                                               workout: workout))),
                                   icon: const Icon(Icons.check_circle_rounded,
                                       color: AppColors.success),
@@ -215,7 +292,7 @@ class TodayTab extends StatelessWidget {
                               : ElevatedButton.icon(
                                   onPressed: () => Navigator.of(context).push(
                                       MaterialPageRoute(
-                                          builder: (_) => WorkoutDetailPage(
+                                          builder: (_) => WorkoutDetailPage(planDayIndex: planDayIndex,
                                               workout: workout))),
                                   icon: const Icon(Icons.play_arrow_rounded),
                                   label: const Text('Empezar entreno'),

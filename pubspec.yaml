@@ -84,6 +84,7 @@ flutter:
   assets:
     - assets/icon/
     - assets/exercises/
+    - assets/exercises/photos/
     - assets/places/
     - assets/food/
     - assets/supplements/

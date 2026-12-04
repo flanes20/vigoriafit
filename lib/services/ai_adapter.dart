@@ -100,6 +100,15 @@ abstract class AiAdapter {
     Duration timeout,
   });
 
+  /// Genera una respuesta JSON restringida a [schema] (salida estructurada).
+  /// Devuelve el texto JSON crudo; quien llama debe validarlo.
+  Future<String> generateJson(
+    String prompt,
+    Schema schema, {
+    String? requestId,
+    Duration timeout,
+  });
+
   bool get isConfigured;
 }
 
@@ -259,6 +268,58 @@ class GeminiAdapter implements AiAdapter {
       throw AiException(AiError.unknown, e.toString());
     }
   }
+
+  @override
+  Future<String> generateJson(
+    String prompt,
+    Schema schema, {
+    String? requestId,
+    Duration timeout = const Duration(seconds: 40),
+  }) async {
+    try {
+      final model = FirebaseAI.googleAI().generativeModel(
+        model: kGeminiModel,
+        generationConfig: GenerationConfig(
+          temperature: 0.6,
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        ),
+      );
+      final res =
+          await model.generateContent([Content.text(prompt)]).timeout(timeout);
+      if (res.promptFeedback?.blockReason != null) {
+        throw const AiException(AiError.blocked);
+      }
+      final text = res.text?.trim();
+      if (text == null || text.isEmpty) {
+        throw const AiException(AiError.invalidResponse, 'empty response');
+      }
+      return text;
+    } on AiException {
+      rethrow;
+    } on TimeoutException {
+      throw const AiException(AiError.timeout);
+    } on SocketException {
+      throw const AiException(AiError.noNetwork);
+    } on InvalidApiKey catch (e) {
+      throw AiException(AiError.noConfig, e.toString());
+    } on FirebaseAIException catch (e) {
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')) {
+        throw AiException(AiError.quota, e.toString());
+      }
+      if (msg.contains('404') || msg.contains('not found') || msg.contains('not supported')) {
+        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible: ${e.toString()}');
+      }
+      if (msg.contains('api_not_enabled') || msg.contains('service') || msg.contains('403')
+          || msg.contains('app check') || msg.contains('permission')) {
+        throw AiException(AiError.noConfig, e.toString());
+      }
+      throw AiException(AiError.unknown, e.toString());
+    } catch (e) {
+      throw AiException(AiError.unknown, e.toString());
+    }
+  }
 }
 
 // ── Adaptador simulado (tests) ────────────────────────────────────────────────
@@ -267,14 +328,32 @@ class MockAiAdapter implements AiAdapter {
   AiError? injectError;
   String chatResponse;
   FoodAnalysisResult? foodResponse;
+  String jsonResponse;
   Duration delay;
+
+  /// Último prompt recibido por [generateJson] (para pruebas).
+  String? lastJsonPrompt;
 
   MockAiAdapter({
     this.injectError,
     this.chatResponse = 'Respuesta simulada del coach.',
     this.foodResponse,
+    this.jsonResponse = '{}',
     this.delay = Duration.zero,
   });
+
+  @override
+  Future<String> generateJson(
+    String prompt,
+    Schema schema, {
+    String? requestId,
+    Duration timeout = const Duration(seconds: 40),
+  }) async {
+    lastJsonPrompt = prompt;
+    if (delay > Duration.zero) await Future.delayed(delay);
+    if (injectError != null) throw AiException(injectError!);
+    return jsonResponse;
+  }
 
   @override
   bool get isConfigured => injectError != AiError.noConfig;

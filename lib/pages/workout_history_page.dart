@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../core/theme.dart';
+import '../widgets/exercise_image.dart';
 import '../models/workout_session.dart';
 import '../services/store.dart';
 import '../services/workout_session_service.dart';
@@ -542,15 +543,7 @@ class _ExerciseSection extends StatelessWidget {
         children: [
           Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.asset(
-                  'assets/exercises/${exercise.pose}.png',
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.cover,
-                ),
-              ),
+              ExerciseImage(pose: exercise.pose, width: 40, height: 40, radius: 10),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

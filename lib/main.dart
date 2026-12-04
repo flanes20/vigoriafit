@@ -32,10 +32,19 @@ void main() async {
     // En dispositivo real → App Attest (iOS) / Play Integrity (Android).
     // Sin App Check enforced en consola, las llamadas funcionan igual;
     // el enforce se activa desde Firebase Console cuando App Check esté validado.
-    await FirebaseAppCheck.instance.activate(
-      androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
-      appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
-    );
+    //
+    // Un fallo de App Check NO debe impedir abrir la app: Play Integrity falla
+    // en APKs instalados fuera de Play Store (p. ej. pruebas internas). Sin
+    // App Check, la IA sigue funcionando mientras no esté "enforced" y, si lo
+    // está, la app cae a sus respuestas por reglas.
+    try {
+      await FirebaseAppCheck.instance.activate(
+        androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
+        appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
+      );
+    } catch (e) {
+      debugPrint('App Check no disponible: $e');
+    }
     if (_useEmulator) {
       await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
       FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
