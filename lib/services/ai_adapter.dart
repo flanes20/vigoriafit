@@ -500,24 +500,62 @@ FoodAnalysisResult _parseAnalysis(String raw, String requestId) {
   );
 }
 
+/// Expuesto para pruebas unitarias.
+FoodCatalogItem? matchCatalogForTest(String name) => _matchCatalog(name);
+
+/// Palabras que no identifican un alimento por sí solas: artículos y
+/// preposiciones ("en", "de"…) y calificativos genéricos ("agua", "cocido"…).
+/// Antes se comparaban por substring y "en" (de "Atún en agua") calzaba con
+/// "energética", convirtiendo una bebida energética en atún.
+const _catalogStopwords = {
+  'de', 'del', 'en', 'con', 'sin', 'la', 'el', 'los', 'las', 'al', 'y', 'a',
+  'un', 'una', 'por', 'para', 'o',
+  'agua', 'natural', 'fresco', 'fresca', 'entero', 'entera', 'blanco',
+  'blanca', 'cocido', 'cocida', 'crudo', 'cruda', 'integral', 'atlantico',
+};
+
+String _normFood(String s) => s
+    .toLowerCase()
+    .replaceAll('á', 'a')
+    .replaceAll('é', 'e')
+    .replaceAll('í', 'i')
+    .replaceAll('ó', 'o')
+    .replaceAll('ú', 'u')
+    .replaceAll('ü', 'u')
+    .replaceAll('ñ', 'n');
+
+Set<String> _foodTokens(String s) => _normFood(s)
+    .split(RegExp(r'[^a-z]+'))
+    .where((w) => w.length >= 3 && !_catalogStopwords.contains(w))
+    .toSet();
+
+/// Misma palabra, tolerando plural ("huevo"/"huevos", "pan"/"panes") y
+/// variantes largas ("yogur"/"yogurt"). Nunca por substring corto.
+bool _sameFoodWord(String a, String b) {
+  if (a == b) return true;
+  if (a == '${b}s' || b == '${a}s' || a == '${b}es' || b == '${a}es') return true;
+  final short = a.length <= b.length ? a : b;
+  final long = a.length <= b.length ? b : a;
+  return short.length >= 5 && long.startsWith(short) && long.length - short.length <= 1;
+}
+
+/// Busca el alimento del catálogo que corresponde al nombre devuelto por la
+/// IA. Gana el que comparta más palabras significativas; null si ninguno.
 FoodCatalogItem? _matchCatalog(String name) {
-  final lower = name.toLowerCase();
-  final words = lower.split(RegExp(r'\s+'));
+  final words = _foodTokens(name);
+  if (words.isEmpty) return null;
+  FoodCatalogItem? best;
+  var bestScore = 0;
   for (final item in FoodCatalog.all) {
-    final itemName = item.name.toLowerCase();
-    final itemWords = itemName.split(RegExp(r'\s+'));
-    for (final w in words) {
-      if (w.length >= 4 && itemWords.any((iw) => iw.contains(w) || w.contains(iw))) {
-        return item;
-      }
-    }
-    // also check by id keywords
-    final idParts = item.id.split('_');
-    for (final w in words) {
-      if (w.length >= 4 && idParts.any((p) => p.contains(w) || w.contains(p))) {
-        return item;
-      }
+    final itemTokens = {
+      ..._foodTokens(item.name),
+      ..._foodTokens(item.id.replaceAll('_', ' ')),
+    };
+    final score = itemTokens.where((t) => words.any((w) => _sameFoodWord(w, t))).length;
+    if (score > bestScore) {
+      best = item;
+      bestScore = score;
     }
   }
-  return null;
+  return best;
 }
