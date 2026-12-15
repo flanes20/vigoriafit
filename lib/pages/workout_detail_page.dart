@@ -389,6 +389,7 @@ class WorkoutDetailPage extends StatelessWidget {
                 child: Column(
                   children: [
                     SizedBox(
+                      width: double.infinity,
                       height: 48,
                       child: Stack(
                         alignment: Alignment.center,
