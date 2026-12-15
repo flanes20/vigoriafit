@@ -356,10 +356,19 @@ class WorkoutDetailPage extends StatelessWidget {
     );
   }
 
+  // La hoja debe poder cerrarse en iOS, donde no hay botón "atrás":
+  // - DraggableScrollableSheet comparte el scroll con la hoja, así que
+  //   deslizar hacia abajo estando arriba del todo la baja y la cierra
+  //   (antes el SingleChildScrollView rebotaba y nunca se cerraba).
+  // - useSafeArea + maxChildSize < 1 deja una franja oscura arriba que
+  //   cierra la hoja al tocarla.
+  // - La cabecera con la X queda fuera del scroll: siempre visible, y
+  //   arrastrarla también cierra la hoja.
   void _showHowTo(BuildContext context, Exercise e) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -370,88 +379,115 @@ class WorkoutDetailPage extends StatelessWidget {
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
             ),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 34),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        width: 44,
-                        height: 4.5,
-                        decoration: BoxDecoration(
-                          color: AppColors.faint,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                      ),
-                      AspectRatio(
-                        aspectRatio: 3 / 2,
-                        child: ExerciseImage(
-                          pose: e.pose,
-                          animate: true,
-                          radius: 20,
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        e.name,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.ink,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        e.sets,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.brand,
-                        ),
-                      ),
-                      if (e.description.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceAlt,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            e.description,
-                            textAlign: TextAlign.left,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: AppColors.ink,
-                              height: 1.5,
+            child: DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.92,
+              maxChildSize: 0.92,
+              minChildSize: 0.5,
+              builder: (_, scrollCtrl) => SafeArea(
+                top: false,
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: 48,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 4.5,
+                            decoration: BoxDecoration(
+                              color: AppColors.faint,
+                              borderRadius: BorderRadius.circular(3),
                             ),
                           ),
-                        ),
-                      ],
-                      if (e.note.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          e.note,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: AppColors.muted,
-                            height: 1.4,
+                          Positioned(
+                            right: 8,
+                            child: IconButton(
+                              onPressed: () => Navigator.of(sheetCtx).pop(),
+                              icon: Icon(Icons.close_rounded,
+                                  color: AppColors.muted),
+                              tooltip: 'Cerrar',
+                            ),
                           ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        controller: scrollCtrl,
+                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 34),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AspectRatio(
+                              aspectRatio: 3 / 2,
+                              child: ExerciseImage(
+                                pose: e.pose,
+                                animate: true,
+                                radius: 20,
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            Text(
+                              e.name,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              e.sets,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.brand,
+                              ),
+                            ),
+                            if (e.description.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfaceAlt,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  e.description,
+                                  textAlign: TextAlign.left,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: AppColors.ink,
+                                    height: 1.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (e.note.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                e.note,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.muted,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
+                            _Alternatives(exercise: e),
+                            const SizedBox(height: 16),
+                            _RestTimer(seconds: e.restSeconds),
+                            const SizedBox(height: 16),
+                            _ProgressLogger(exercise: e),
+                          ],
                         ),
-                      ],
-                      _Alternatives(exercise: e),
-                      const SizedBox(height: 16),
-                      _RestTimer(seconds: e.restSeconds),
-                      const SizedBox(height: 16),
-                      _ProgressLogger(exercise: e),
-                    ],
-                  ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
